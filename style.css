@@ -1,5 +1,5 @@
 /* =========================================================
-   ひらがな Cartas — estilos
+   Cartas de Kana — estilos (hiragana e katakana)
    ========================================================= */
 :root {
   --bg: #0d0a1a;
@@ -93,6 +93,23 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 }
 .subtitle { color: var(--muted); font-size: 1.15rem; }
 .subtitle strong { color: var(--text); }
+.script-switch {
+  display: inline-flex; gap: 6px; margin-top: 20px; padding: 6px;
+  background: var(--glass); border: 1px solid var(--glass-b); border-radius: 99px;
+  backdrop-filter: blur(12px);
+}
+.script-btn {
+  padding: 10px 22px; border-radius: 99px; font-weight: 600; font-size: 1rem;
+  color: var(--muted); transition: background .25s, color .25s, transform .25s var(--ease-spring);
+  display: inline-flex; align-items: center; gap: 8px;
+}
+.script-btn .jp { font-size: 1.1rem; }
+.script-btn:hover { color: var(--text); transform: translateY(-1px); }
+.script-btn.active {
+  background: linear-gradient(135deg, hsl(342 70% 58% / .5), hsl(262 60% 55% / .45));
+  color: var(--text); box-shadow: 0 8px 22px -10px hsl(342 80% 55% / .8);
+}
+.script-btn:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 .stats { display: flex; justify-content: center; gap: 14px; margin-top: 24px; flex-wrap: wrap; }
 .stat {
   min-width: 128px; padding: 14px 18px; border-radius: 18px;

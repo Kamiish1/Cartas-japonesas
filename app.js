@@ -1,5 +1,5 @@
 /* =========================================================
-   ひらがな Cartas — lógica do jogo
+   Cartas de Kana — lógica do jogo (hiragana e katakana)
    ========================================================= */
 (() => {
   'use strict';
@@ -7,38 +7,55 @@
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 
-  /* ---------------- Estado e persistência ---------------- */
+  /* ---------------- Estado e persistência ----------------
+     Um progresso separado por alfabeto, na mesma chave de sempre:
+     os campos do hiragana ficam no topo do objeto (formato antigo,
+     backups antigos continuam valendo) e o katakana vai aninhado. */
   const STORE_KEY = 'hiraganaCartas.v1';
-  const state = {
+  const freshState = () => ({
     selectedRows: new Set(['a', 'k']), progress: {}, best: 0,
     words: {},           // progresso por palavra { c, w } (Fases 2 e 3)
     p2: { c: 0, w: 0 },  // palavras montadas certas/erradas (Fase 2)
     review: [],          // palavras erradas para revisar (Fase 3)
     phase: 1,            // fase aberta na tela inicial
     unlocked: [1],       // fases desbloqueadas (não voltam a bloquear)
-  };
-  const BY_KANA = Object.fromEntries(HIRAGANA.map(h => [h.k, h]));
-  const BY_WORD = Object.fromEntries(WORDS.map(w => [w.k, w]));
+  });
+  const store = { hiragana: freshState(), katakana: freshState() };
+  let scriptId = 'hiragana';       // alfabeto atual
+  let state = store[scriptId];     // atalho para o progresso do alfabeto atual
+  const S = () => SCRIPTS[scriptId]; // dados do alfabeto atual
 
+  function parseState(d, byWord) {
+    const s = freshState();
+    if (!d || typeof d !== 'object') return s;
+    s.progress = d.progress || {};
+    s.best = d.best || 0;
+    if (Array.isArray(d.rows)) s.selectedRows = new Set(d.rows);
+    s.words = d.words || {};
+    s.p2 = d.p2 || { c: 0, w: 0 };
+    s.review = Array.isArray(d.review) ? d.review.filter(k => byWord[k]) : [];
+    s.phase = [1, 2, 3].includes(d.phase) ? d.phase : 1;
+    s.unlocked = Array.isArray(d.unlocked) && d.unlocked.length ? d.unlocked : [1];
+    return s;
+  }
   function load() {
     try {
       const d = JSON.parse(localStorage.getItem(STORE_KEY));
       if (d) {
-        state.progress = d.progress || {};
-        state.best = d.best || 0;
-        if (Array.isArray(d.rows)) state.selectedRows = new Set(d.rows);
-        state.words = d.words || {};
-        state.p2 = d.p2 || { c: 0, w: 0 };
-        state.review = Array.isArray(d.review) ? d.review.filter(k => BY_WORD[k]) : [];
-        state.phase = [1, 2, 3].includes(d.phase) ? d.phase : 1;
-        state.unlocked = Array.isArray(d.unlocked) ? d.unlocked : [1];
+        store.hiragana = parseState(d, SCRIPTS.hiragana.byWord);
+        store.katakana = parseState(d.katakana, SCRIPTS.katakana.byWord);
+        scriptId = SCRIPTS[d.script] ? d.script : 'hiragana';
+        state = store[scriptId];
       }
     } catch (e) { /* ignora dados corrompidos */ }
   }
+  const serialize = s => ({
+    progress: s.progress, best: s.best, rows: [...s.selectedRows],
+    words: s.words, p2: s.p2, review: s.review, phase: s.phase, unlocked: s.unlocked,
+  });
   function save() {
     localStorage.setItem(STORE_KEY, JSON.stringify({
-      progress: state.progress, best: state.best, rows: [...state.selectedRows],
-      words: state.words, p2: state.p2, review: state.review, phase: state.phase, unlocked: state.unlocked,
+      ...serialize(store.hiragana), script: scriptId, katakana: serialize(store.katakana),
     }));
   }
 
@@ -48,10 +65,10 @@
   const SIBLING_ROWS = { k: ['g'], s: ['z'], t: ['d'], h: ['b', 'p'], g: ['k'], z: ['s'], d: ['t'], b: ['h', 'p'], p: ['h', 'b'] };
   function siblings(h) {
     const rows = SIBLING_ROWS[h.row] || [];
-    const idx = HIRAGANA.filter(x => x.row === h.row).indexOf(h);
-    return rows.map(r => HIRAGANA.filter(x => x.row === r)[idx]).filter(Boolean);
+    const idx = S().chars.filter(x => x.row === h.row).indexOf(h);
+    return rows.map(r => S().chars.filter(x => x.row === r)[idx]).filter(Boolean);
   }
-  const pool = () => HIRAGANA.filter(h => state.selectedRows.has(h.row));
+  const pool = () => S().chars.filter(h => state.selectedRows.has(h.row));
 
   function record(k, ok) {
     const p = state.progress[k] || (state.progress[k] = { c: 0, w: 0 });
@@ -259,6 +276,7 @@
   /* ================= TELA INICIAL ================= */
   function renderHome() {
     checkUnlocks();
+    renderBranding();
     renderPhaseNav();
     renderChips();
     renderStats();
@@ -266,12 +284,54 @@
     showPhase(state.phase, false);
   }
 
+  // título, textos e exemplos conforme o alfabeto atual
+  function renderBranding() {
+    const sc = S();
+    document.title = `${sc.kanaName} Cartas — Aprenda ${sc.name} Jogando`;
+    $('#hero-kana').textContent = sc.kanaName;
+    $('#hero-subtitle').innerHTML = scriptId === 'katakana'
+      ? 'Aprenda o <strong>som</strong> e a <strong>escrita</strong> do katakana, o alfabeto das palavras estrangeiras.'
+      : 'Aprenda o <strong>som</strong> e a <strong>escrita</strong> de cada caractere jogando com cartas.';
+    $$('[data-script]').forEach(b => {
+      const on = b.dataset.script === scriptId;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', on);
+    });
+    $('#fc-corner').textContent = sc.kanaName;
+    const v = sc.chars[0].k; // あ ou ア, para as abas do quiz
+    $('#quiz-dir-k2r').innerHTML = `${v} → a<small>ler</small>`;
+    $('#quiz-dir-r2k').innerHTML = `a → ${v}<small>reconhecer</small>`;
+    $('#quiz-dir-s2k').innerHTML = `🔊 → ${v}<small>ouvir</small>`;
+    $('#p2-script-name').textContent = sc.name.toLowerCase();
+    const [d1, d2, dWord] = sc.demo;
+    $('#p2-demo').innerHTML =
+      `<span class="demo-tile paper"><b>${d1}</b><small>${sc.byKana[d1].r}</small></span>` +
+      '<span class="demo-op">+</span>' +
+      `<span class="demo-tile paper"><b>${d2}</b><small>${sc.byKana[d2].r}</small></span>` +
+      '<span class="demo-op">=</span>' +
+      `<span class="demo-result"><b class="jp">${dWord}</b><small>🍣 sushi</small></span>`;
+    const [exK, exPt] = sc.exampleWord;
+    $('#p3-dir-jp2pt').innerHTML = `${exK} → ${exPt}<small>ler</small>`;
+    $('#p3-dir-s2pt').innerHTML = `🔊 → ${exPt}<small>ouvir</small>`;
+    $('#p3-dir-pt2jp').innerHTML = `${exPt} → ${exK}<small>reconhecer</small>`;
+  }
+
+  function setScript(id) {
+    if (!SCRIPTS[id] || id === scriptId) return;
+    scriptId = id;
+    state = store[id];
+    vocabCat = 'all'; // as categorias mudam entre os alfabetos
+    save();
+    renderHome();
+    announceUnlocks();
+  }
+
   function renderChips() {
     const wrap = $('#row-chips');
     wrap.innerHTML = '';
-    ROWS.forEach(row => {
+    S().rows.forEach(row => {
       const on = state.selectedRows.has(row.id);
-      const chars = HIRAGANA.filter(h => h.row === row.id).map(h => h.k).join(' ');
+      const chars = S().chars.filter(h => h.row === row.id).map(h => h.k).join(' ');
       const st = rowStats(row.id);
       const b = document.createElement('button');
       b.className = 'chip' + (on ? ' on' : '') + (row.group === 'dakuten' ? ' daku' : '') + (st.mastered ? ' mastered' : '');
@@ -289,11 +349,11 @@
   }
 
   function renderStats() {
-    const keys = HIRAGANA.map(h => h.k);
+    const keys = S().chars.map(h => h.k);
     $('#stat-mastered').textContent = `${keys.filter(k => level(k) === 3).length}/${keys.length}`;
     $('#stat-seen').textContent = keys.filter(k => level(k) > 0).length;
     $('#stat-best').textContent = state.best;
-    $('#stat-words').textContent = `${WORDS.filter(w => wlevel(w.k) === 3).length}/${WORDS.length}`;
+    $('#stat-words').textContent = `${S().words.filter(w => wlevel(w.k) === 3).length}/${S().words.length}`;
   }
 
   function renderTable() {
@@ -307,7 +367,7 @@
       g.className = 'ktable';
       layout.flat().forEach(k => {
         if (!k) { const e = document.createElement('div'); e.className = 'kcell empty'; g.appendChild(e); return; }
-        const h = BY_KANA[k];
+        const h = S().byKana[k];
         const b = document.createElement('button');
         b.className = `kcell lv${level(k)}`;
         b.id = 'cell-' + h.r + '-' + h.row;
@@ -318,8 +378,8 @@
       sec.appendChild(g);
       wrap.appendChild(sec);
     };
-    block(TABLE_BASIC, 'Básicos · gojūon');
-    block(TABLE_DAKU, 'Dakuten ゛ e handakuten ゜');
+    block(S().tableBasic, 'Básicos · gojūon');
+    block(S().tableDaku, 'Dakuten ゛ e handakuten ゜');
   }
 
   let detailChar = null;
@@ -457,15 +517,15 @@
 
     buildOptions(h) {
       const p = pool();
-      const src = p.length >= 4 ? p : HIRAGANA;
+      const src = p.length >= 4 ? p : S().chars;
       const used = new Set([sound(h)]);
       const opts = [h];
       const add = c => { if (c && !used.has(sound(c)) && opts.length < 4) { opts.push(c); used.add(sound(c)); } };
       // até 2 alternativas "parecidas" (visualmente ou mesma família de dakuten)
-      const conf = (CONFUSABLES[h.k] || []).map(k => BY_KANA[k]).concat(siblings(h));
+      const conf = (S().confusables[h.k] || []).map(k => S().byKana[k]).concat(siblings(h));
       shuffle(conf.filter(c => src.includes(c))).slice(0, 2).forEach(add);
       shuffle(src).forEach(add);
-      shuffle(HIRAGANA).forEach(add);
+      shuffle(S().chars).forEach(add);
       return shuffle(opts);
     },
 
@@ -485,7 +545,7 @@
       } else {
         card.classList.add('sound');
         card.innerHTML = `<span class="speaker">🔊</span>`;
-        $('#q-prompt').textContent = 'Ouça e escolha o hiragana (toque para repetir)';
+        $('#q-prompt').textContent = `Ouça e escolha o ${S().name.toLowerCase()} (toque para repetir)`;
         setTimeout(() => Speech.say(h.k), 250);
       }
       this.opts = this.buildOptions(h);
@@ -610,7 +670,7 @@
         b.style.animationDelay = (i * 0.03) + 's';
         b.setAttribute('aria-label', 'Carta virada');
         b.innerHTML = `<div class="mcard-inner">
-            <div class="mface mback"><span>ひ</span></div>
+            <div class="mface mback"><span>${S().mark}</span></div>
             <div class="mface mfront paper">
               <span class="m-tag">${c.type === 'k' ? 'kana' : 'som'}</span>
               ${c.type === 'k' ? `<span class="m-kana">${c.h.k}</span>` : `<span class="m-romaji">${c.h.r}</span>`}
@@ -700,7 +760,7 @@
       this.deck = cards ? cards : weightedSample(pool(), pool().length);
       this.i = 0; this.good = 0; this.results = [];
       show('screen-write');
-      try { await document.fonts.load('100px "Klee One"', 'あ'); } catch (e) { /* fonte de reserva */ }
+      try { await document.fonts.load('100px "Klee One"', S().chars[0].k); } catch (e) { /* fonte de reserva */ }
       this.resize();
       this.render();
     },
@@ -837,17 +897,17 @@
   const P1_ACC = 0.85;  // Fase 1 → 2: 85% em todos os caracteres de uma família
   const P2_ACC = 0.8;   // Fase 2 → 3: 80% das palavras montadas…
   const P2_MIN = 8;     // …com pelo menos 8 palavras
-  const freePlay = new Set(); // fases liberadas só nesta sessão ("experimentar mesmo assim")
+  const freePlay = { hiragana: new Set(), katakana: new Set() }; // fases liberadas só nesta sessão ("experimentar mesmo assim")
   let pendingUnlocks = [];
 
   const PHASES = [
-    { n: 1, icon: 'あ', name: 'Cartas', hue: 342 },
-    { n: 2, icon: 'すし', name: 'Montar Palavras', hue: 262 },
-    { n: 3, icon: '意', name: 'Significados', hue: 190 },
+    { n: 1, name: 'Cartas', hue: 342 },
+    { n: 2, name: 'Montar Palavras', hue: 262 },
+    { n: 3, name: 'Significados', hue: 190 },
   ];
 
   function rowStats(rowId) {
-    const chars = HIRAGANA.filter(h => h.row === rowId);
+    const chars = S().chars.filter(h => h.row === rowId);
     let c = 0, w = 0, seen = 0;
     chars.forEach(h => {
       const p = state.progress[h.k];
@@ -860,10 +920,10 @@
       progress: (seen / chars.length) * Math.min(acc / P1_ACC, 1),
     };
   }
-  const masteredRows = () => ROWS.filter(r => rowStats(r.id).mastered);
+  const masteredRows = () => S().rows.filter(r => rowStats(r.id).mastered);
   function bestRow() {
     let best = null;
-    ROWS.forEach(row => { const s = rowStats(row.id); if (!best || s.progress > best.s.progress) best = { row, s }; });
+    S().rows.forEach(row => { const s = rowStats(row.id); if (!best || s.progress > best.s.progress) best = { row, s }; });
     return best;
   }
   function p2Stats() {
@@ -878,7 +938,7 @@
     },
   };
   const isUnlocked = p => state.unlocked.includes(p);
-  const isOpen = p => isUnlocked(p) || freePlay.has(p);
+  const isOpen = p => isUnlocked(p) || freePlay[scriptId].has(p);
 
   function checkUnlocks() {
     [2, 3].forEach(p => {
@@ -901,7 +961,7 @@
   function phaseStatus(p) {
     if (p === 1) {
       const m = masteredRows().length;
-      return { sub: `${m}/${ROWS.length} famílias dominadas`, prog: m / ROWS.length };
+      return { sub: `${m}/${S().rows.length} famílias dominadas`, prog: m / S().rows.length };
     }
     if (p === 2) {
       if (!isUnlocked(2)) return { sub: 'Domine 1 família (85%)', prog: PHASE_RULES[2].progress() };
@@ -909,8 +969,8 @@
       return { sub: s.n ? `${Math.round(s.acc * 100)}% de acerto · ${state.p2.c} palavras` : 'Liberada! Comece a montar', prog: PHASE_RULES[3].progress() };
     }
     if (!isUnlocked(3)) return { sub: `80% na Fase 2 (mín. ${P2_MIN} palavras)`, prog: PHASE_RULES[3].progress() };
-    const m = WORDS.filter(w => wlevel(w.k) === 3).length;
-    return { sub: `${m}/${WORDS.length} palavras dominadas`, prog: m / WORDS.length };
+    const m = S().words.filter(w => wlevel(w.k) === 3).length;
+    return { sub: `${m}/${S().words.length} palavras dominadas`, prog: m / S().words.length };
   }
 
   function renderPhaseNav() {
@@ -923,7 +983,7 @@
       b.id = 'phase-tab-' + ph.n;
       b.style.setProperty('--hue', ph.hue);
       b.setAttribute('aria-pressed', state.phase === ph.n);
-      b.innerHTML = `<span class="pt-icon">${ph.icon}</span><span class="pt-num">Fase ${ph.n}</span>` +
+      b.innerHTML = `<span class="pt-icon">${S().phaseIcons[ph.n - 1]}</span><span class="pt-num">Fase ${ph.n}</span>` +
         `<span class="pt-name">${ph.name}</span><span class="pt-sub">${st.sub}</span>` +
         `<span class="pt-bar"><i style="width:${Math.round(st.prog * 100)}%"></i></span>`;
       b.onclick = () => showPhase(ph.n, true);
@@ -965,7 +1025,7 @@
       `<button class="icon-btn" id="p${p}-try">Experimentar mesmo assim</button>`;
     el.classList.remove('hidden');
     $(`#p${p}-try`).onclick = () => {
-      freePlay.add(p);
+      freePlay[scriptId].add(p);
       p === 2 ? renderPhase2() : renderPhase3();
       toast('Modo livre ativado nesta sessão. O desbloqueio oficial continua dependendo do seu progresso.', 4500);
     };
@@ -992,8 +1052,8 @@
     if (wlevel(w.k) === 3) x *= 0.5;
     return x;
   }
-  const syllables = w => [...w.k].map(c => BY_KANA[c].r);
-  const reviewWords = () => state.review.map(k => BY_WORD[k]).filter(Boolean);
+  const syllables = w => [...w.k].map(c => S().byKana[c].r);
+  const reviewWords = () => state.review.map(k => S().byWord[k]).filter(Boolean);
   const PRAISE = ['すごい！', 'よくできました！', 'いいね！', 'かんぺき！'];
 
   function pulse(sel, ms = 1600) {
@@ -1007,8 +1067,8 @@
   // palavras que só usam famílias dominadas ou selecionadas (se forem poucas, usa todas)
   function buildPool() {
     const rows = new Set([...masteredRows().map(r => r.id), ...state.selectedRows]);
-    const fit = WORDS.filter(w => [...w.k].every(c => rows.has(BY_KANA[c].row)));
-    return { words: fit.length >= 4 ? fit : WORDS, fit: fit.length };
+    const fit = S().words.filter(w => [...w.k].every(c => rows.has(S().byKana[c].row)));
+    return { words: fit.length >= 4 ? fit : S().words, fit: fit.length };
   }
 
   function renderPhase2() {
@@ -1016,7 +1076,7 @@
     const { fit } = buildPool();
     $('#p2-avail').innerHTML = fit >= 4
       ? `<span>${fit}</span> palavras usam só as famílias que você domina ou selecionou na Fase 1.`
-      : `Só <span>${fit}</span> palavras usam as suas famílias, então por enquanto entram todas as <span>${WORDS.length}</span>. Selecione mais famílias na Fase 1 para filtrar.`;
+      : `Só <span>${fit}</span> palavras usam as suas famílias, então por enquanto entram todas as <span>${S().words.length}</span>. Selecione mais famílias na Fase 1 para filtrar.`;
     const s = p2Stats();
     $('#p2-stats').innerHTML = s.n
       ? `<span class="mini-stat">✅ <b>${state.p2.c}</b> certas</span><span class="mini-stat">❌ <b>${state.p2.w}</b> erradas</span><span class="mini-stat">🎯 <b>${Math.round(s.acc * 100)}%</b> de acerto</span>`
@@ -1028,9 +1088,9 @@
   let vocabCat = 'all';
   function renderPhase3() {
     lockBanner($('#p3-lock'), 3);
-    const mastered = WORDS.filter(w => wlevel(w.k) === 3).length;
-    const seen = WORDS.filter(w => wlevel(w.k) > 0).length;
-    $('#p3-stats').innerHTML = `<span class="mini-stat">📚 <b>${seen}</b>/${WORDS.length} vistas</span>` +
+    const mastered = S().words.filter(w => wlevel(w.k) === 3).length;
+    const seen = S().words.filter(w => wlevel(w.k) > 0).length;
+    $('#p3-stats').innerHTML = `<span class="mini-stat">📚 <b>${seen}</b>/${S().words.length} vistas</span>` +
       `<span class="mini-stat">🏅 <b>${mastered}</b> dominadas</span>` +
       `<span class="mini-stat">🔁 <b>${state.review.length}</b> para revisar</span>`;
     $('#p3-start').disabled = !isOpen(3);
@@ -1044,7 +1104,7 @@
   function renderVocab() {
     const f = $('#vocab-filters');
     f.innerHTML = '';
-    [['all', '✨ Todas'], ...Object.entries(WORD_CATS)].forEach(([id, label]) => {
+    [['all', '✨ Todas'], ...Object.entries(S().wordCats)].forEach(([id, label]) => {
       const b = document.createElement('button');
       b.className = 'pill' + (vocabCat === id ? ' on' : '');
       b.id = 'vocab-cat-' + id;
@@ -1052,7 +1112,7 @@
       b.onclick = () => { vocabCat = id; renderVocab(); };
       f.appendChild(b);
     });
-    const list = WORDS.filter(w => vocabCat === 'all' || w.cat === vocabCat);
+    const list = S().words.filter(w => vocabCat === 'all' || w.cat === vocabCat);
     $('#vocab-count').textContent = list.length;
     const g = $('#vocab-grid');
     g.innerHTML = '';
@@ -1098,16 +1158,16 @@
     makeBank() {
       const chars = this.chars;
       const target = Math.min(8, Math.max(6, chars.length + 3));
-      const bank = chars.map(c => BY_KANA[c]);
+      const bank = chars.map(c => S().byKana[c]);
       const sounds = new Set(bank.map(sound));
-      const RARE = ['ぢ', 'づ', 'を'];
+      const RARE = S().rare;
       const add = h => {
         if (h && !RARE.includes(h.k) && !sounds.has(sound(h)) && bank.length < target) { bank.push(h); sounds.add(sound(h)); }
       };
-      const similar = chars.flatMap(c => (CONFUSABLES[c] || []).map(k => BY_KANA[k]).concat(siblings(BY_KANA[c])));
+      const similar = chars.flatMap(c => (S().confusables[c] || []).map(k => S().byKana[k]).concat(siblings(S().byKana[c])));
       shuffle(similar).slice(0, Math.max(2, target - chars.length - 1)).forEach(add);
-      shuffle(pool().length >= 4 ? pool() : HIRAGANA).forEach(add);
-      shuffle(HIRAGANA).forEach(add);
+      shuffle(pool().length >= 4 ? pool() : S().chars).forEach(add);
+      shuffle(S().chars).forEach(add);
       return shuffle(bank).map(h => ({ h, used: false }));
     },
 
@@ -1144,7 +1204,7 @@
         b.className = 'slot' + (t ? ' filled' : '') + (!this.checked && i === next ? ' next' : '') + (i === popSlot ? ' pop' : '');
         b.id = 'b-slot-' + (i + 1);
         b.setAttribute('aria-label', t ? `Casa ${i + 1}: ${t.h.k} (toque para tirar)` : `Casa ${i + 1} vazia`);
-        b.innerHTML = (t ? t.h.k : '') + `<span class="s-label">${guided || this.checked ? BY_KANA[chars[i]].r : '?'}</span>`;
+        b.innerHTML = (t ? t.h.k : '') + `<span class="s-label">${guided || this.checked ? S().byKana[chars[i]].r : '?'}</span>`;
         if (this.checked) {
           const ok = t && t.h.k === chars[i];
           b.classList.add(ok ? 'correct' : 'wrong');
@@ -1284,7 +1344,7 @@
     start(words) {
       this.token++;
       this.reviewMode = !!words;
-      const src = words || WORDS;
+      const src = words || S().words;
       this.qs = weightedSample(src, Math.min(this.total, src.length), wordWeight);
       this.i = 0; this.score = 0; this.streak = 0; this.maxStreak = 0; this.correct = 0; this.mistakes = [];
       $('#m-title').textContent = this.reviewMode ? 'Revisão' : 'Significados';
@@ -1298,8 +1358,8 @@
     buildOptions(w) {
       const opts = [w], used = new Set([w.pt]);
       const add = x => { if (x && !used.has(x.pt) && opts.length < 4) { opts.push(x); used.add(x.pt); } };
-      shuffle(WORDS.filter(x => x.cat === w.cat && x !== w)).slice(0, 2).forEach(add);
-      shuffle(WORDS).forEach(add);
+      shuffle(S().words.filter(x => x.cat === w.cat && x !== w)).slice(0, 2).forEach(add);
+      shuffle(S().words).forEach(add);
       return shuffle(opts);
     },
 
@@ -1322,7 +1382,7 @@
         setTimeout(() => { if (tk === this.token && activeScreen() === 'screen-meaning') Speech.say(w.k, 0.8); }, 300);
       } else {
         card.innerHTML = `<span class="m-emoji">${w.e}</span><span class="m-pt">${w.pt}</span>`;
-        $('#m-prompt').textContent = 'Qual palavra em hiragana significa isto?';
+        $('#m-prompt').textContent = `Qual palavra em ${S().name.toLowerCase()} significa isto?`;
       }
       this.opts = this.buildOptions(w);
       const showJp = this.dir === 'pt2jp';
@@ -1546,8 +1606,8 @@
   const isObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
   const isCount = v => isObj(v) && Number.isFinite(v.c) && Number.isFinite(v.w) && v.c >= 0 && v.w >= 0;
 
-  // confere a estrutura do progresso antes de gravar (retorna a mensagem de erro ou null)
-  function validateSave(d) {
+  // confere a estrutura do progresso de um alfabeto (retorna a mensagem de erro ou null)
+  function validateScriptSave(d) {
     if (!isObj(d)) return 'os dados do progresso não são um objeto';
     if (d.progress === undefined && d.words === undefined) return 'nenhum progresso encontrado no arquivo';
     if (d.progress !== undefined && (!isObj(d.progress) || !Object.values(d.progress).every(isCount))) return 'o progresso dos caracteres está corrompido';
@@ -1555,6 +1615,15 @@
     if (d.p2 !== undefined && !isCount(d.p2)) return 'as estatísticas da Fase 2 estão corrompidas';
     for (const k of ['rows', 'review', 'unlocked']) if (d[k] !== undefined && !Array.isArray(d[k])) return `o campo "${k}" está corrompido`;
     if (d.best !== undefined && !Number.isFinite(d.best)) return 'a melhor sequência está corrompida';
+    return null;
+  }
+  function validateSave(d) {
+    const err = validateScriptSave(d);
+    if (err) return err;
+    if (d.katakana !== undefined) {
+      const kerr = validateScriptSave(d.katakana);
+      if (kerr) return 'o progresso de katakana está corrompido';
+    }
     return null;
   }
 
@@ -1587,6 +1656,12 @@
       try { parsed = parseBackup(String(reader.result)); }
       catch (e) { Sfx.bad(); toast(`❌ Não foi possível importar: ${e.message}.`, 5500); return; }
       try {
+        // backup antigo (só hiragana) não apaga o progresso de katakana atual
+        const incoming = parsed.data[STORE_KEY];
+        if (isObj(incoming) && incoming.katakana === undefined) {
+          incoming.katakana = serialize(store.katakana);
+          if (incoming.script === undefined) incoming.script = scriptId;
+        }
         parsed.keys.forEach(k => {
           const v = parsed.data[k];
           localStorage.setItem(k, typeof v === 'string' ? v : JSON.stringify(v));
@@ -1606,11 +1681,14 @@
 
   /* ================= Eventos ================= */
   function bind() {
+    // seletor de alfabeto (hiragana / katakana)
+    $$('[data-script]').forEach(b => b.onclick = () => setScript(b.dataset.script));
+
     // seleção rápida
     $$('[data-quick]').forEach(b => b.onclick = () => {
       const q = b.dataset.quick;
       state.selectedRows = new Set(
-        q === 'none' ? [] : ROWS.filter(r => q === 'all' || r.group === q).map(r => r.id)
+        q === 'none' ? [] : S().rows.filter(r => q === 'all' || r.group === q).map(r => r.id)
       );
       save(); renderChips();
     });
@@ -1631,10 +1709,10 @@
     $$('[data-back]').forEach(b => b.onclick = goHome);
 
     $('#reset-progress').onclick = () => {
-      if (confirm('Zerar todo o progresso salvo (caracteres, palavras e fases)?')) {
+      if (confirm(`Zerar o progresso de ${S().name.toLowerCase()} (caracteres, palavras e fases)? O outro alfabeto não é afetado.`)) {
         state.progress = {}; state.best = 0;
         state.words = {}; state.p2 = { c: 0, w: 0 }; state.review = []; state.unlocked = [1]; state.phase = 1;
-        freePlay.clear();
+        freePlay[scriptId].clear();
         save(); renderHome(); toast('Progresso zerado.');
       }
     };
